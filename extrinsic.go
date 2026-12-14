@@ -612,6 +612,9 @@ func (g *GenericExtrinsic) Encode(opt *scaleType.ScaleDecoderOption) (string, er
 
 // ToMap GenericExtrinsic convert to map[string]interface
 func (g *GenericExtrinsic) ToMap() map[string]interface{} {
+	if m, ok := g.projectMap(); ok {
+		return m
+	}
 	var r map[string]interface{}
 	b, err := json.Marshal(g)
 	if err != nil {
