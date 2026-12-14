@@ -43,6 +43,10 @@ func (f *FixedArray) TypeStructString() string {
 }
 
 func (f *FixedArray) Encode(value interface{}) string {
+	return f.encode(value, "")
+}
+
+func (f *FixedArray) encode(value any, original originalHex) string {
 	if valueStr, ok := value.(string); ok {
 		if valueStr == "" {
 			return ""
@@ -53,12 +57,12 @@ func (f *FixedArray) Encode(value interface{}) string {
 			return utiles.BytesToHex([]byte(valueStr))
 		}
 	}
-	encoder := sliceEncoder{subType: f.SubType, spec: f.Spec, metadata: f.Metadata, fixedLen: f.FixedLength}
+	encoder := sliceEncoder{subType: f.SubType, spec: f.Spec, metadata: f.Metadata, fixedLen: f.FixedLength, original: original}
 	if raw, ok := encoder.encode(value); ok {
 		return raw
 	}
 	if f.FixedLength == 1 {
-		return EncodeWithOpt(f.SubType, value, &ScaleDecoderOption{Spec: f.Spec, Metadata: f.Metadata})
+		return original.encode(f.SubType, value, &ScaleDecoderOption{Spec: f.Spec, Metadata: f.Metadata})
 	}
 	panic(fmt.Errorf("invalid fixed array input: expected fixed length %d with subtype %q, got value of type %T", f.FixedLength, f.SubType, value))
 }

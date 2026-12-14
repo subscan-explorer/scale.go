@@ -22,6 +22,10 @@ func (s *ScaleDecoder) decodeOption(keepRaw bool) any {
 }
 
 func (o *Option) Encode(value interface{}) string {
+	return o.encode(value, "")
+}
+
+func (o *Option) encode(value any, original originalHex) string {
 	if v, ok := value.(string); ok && v == "" {
 		return "00"
 	}
@@ -34,7 +38,7 @@ func (o *Option) Encode(value interface{}) string {
 		}
 		return "02"
 	}
-	return "01" + EncodeWithOpt(o.SubType, value, &ScaleDecoderOption{Spec: o.Spec, Metadata: o.Metadata})
+	return "01" + original.after("01").encode(o.SubType, value, &ScaleDecoderOption{Spec: o.Spec, Metadata: o.Metadata})
 }
 
 func (o *Option) TypeStructString() string {

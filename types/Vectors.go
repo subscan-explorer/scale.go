@@ -53,6 +53,10 @@ func (s *ScaleDecoder) decodeVec(keepRaw bool) []any {
 }
 
 func (v *Vec) Encode(value interface{}) string {
+	return v.encode(value, "")
+}
+
+func (v *Vec) encode(value any, original originalHex) string {
 	if v, ok := value.(string); ok {
 		if v == "" {
 			return Encode("Compact<u32>", 0)
@@ -62,7 +66,7 @@ func (v *Vec) Encode(value interface{}) string {
 	if value == nil {
 		return Encode("Compact<u32>", 0)
 	}
-	encoder := sliceEncoder{subType: v.SubType, spec: v.Spec, metadata: v.Metadata, prefixed: true}
+	encoder := sliceEncoder{subType: v.SubType, spec: v.Spec, metadata: v.Metadata, prefixed: true, original: original}
 	raw, ok := encoder.encode(value)
 	if !ok {
 		panic(fmt.Errorf("invalid vec input"))

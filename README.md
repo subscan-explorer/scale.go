@@ -27,6 +27,17 @@ As with other invalid SCALE input, `ExtrinsicDecoder.Process` reports decode
 failures by panicking; `GenericExtrinsic.Encode` returns an error for missing or
 unsupported extension layouts. V16 view function IDs are decoded as 32 bytes.
 
+### Re-encoding bit vectors
+
+SCALE stores the number of bits in a `BitVec`. Decoding still displays each
+byte as eight digits. Keep `ParamsRaw` when re-encoding a decoded extrinsic so
+the encoder can recover the original length of an unchanged padded value.
+The encoder reads the current parameters, including any edits.
+
+For a new value, use a shorter final group to specify a partial byte.
+`types.Encode("BitVec", "0b11011110_00000")` encodes 13 bits as `34de00`.
+A standalone string with two full groups specifies 16 bits.
+
 ## Installation
 
 ```bash
@@ -38,6 +49,10 @@ go get -u github.com/itering/scale.go
 ```bash
 go test ./... --cover -v 
 ```
+
+To replay Subscan's archive fixtures, set `SUBSCAN_BLOCK_DECODE_FIXTURE_DIR`
+to the local `libs/substrate/testdata/block_decode` directory and run
+`go test -run '^TestSubscanBlockExtrinsicRoundTrip$' -count=1 -v .`.
 
 Docker
 ```bash

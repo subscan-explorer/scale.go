@@ -53,14 +53,14 @@ func (fields structPlan) decode(s *ScaleDecoder, keepRaw bool) map[string]any {
 	return result
 }
 
-func (fields structPlan) encode(value any, spec int, metadata *MetadataStruct) string {
+func (fields structPlan) encode(value any, spec int, metadata *MetadataStruct, original originalHex) string {
 	typed, ok := value.(map[string]any)
 	if !ok {
 		panic("invalid struct input")
 	}
 	var raw strings.Builder
 	for _, f := range fields {
-		raw.WriteString(EncodeWithOpt(f.typeName, typed[f.name], &ScaleDecoderOption{Spec: spec, Metadata: metadata}))
+		raw.WriteString(original.at(raw.Len()).encode(f.typeName, typed[f.name], &ScaleDecoderOption{Spec: spec, Metadata: metadata}))
 	}
 	return raw.String()
 }
@@ -80,7 +80,7 @@ func (s *Struct) Encode(value interface{}) string {
 	if s.TypeMapping != nil {
 		fields = compileFields(s.TypeMapping)
 	}
-	return fields.encode(value, s.Spec, s.Metadata)
+	return fields.encode(value, s.Spec, s.Metadata, "")
 }
 
 func (s *Struct) TypeStructString() string {

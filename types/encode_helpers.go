@@ -29,6 +29,7 @@ type sliceEncoder struct {
 	metadata *MetadataStruct
 	fixedLen int
 	prefixed bool
+	original originalHex
 }
 
 func (e sliceEncoder) encode(value any) (string, bool) {
@@ -127,8 +128,9 @@ func (e sliceEncoder) prefix(n int) string {
 func (e sliceEncoder) encodeItems(prefix string, n int, at func(int) any) string {
 	var raw strings.Builder
 	raw.WriteString(prefix)
+	original := e.original.after(prefix)
 	for i := range n {
-		item := EncodeWithOpt(e.subType, at(i), &ScaleDecoderOption{Spec: e.spec, Metadata: e.metadata})
+		item := original.at(raw.Len()-len(prefix)).encode(e.subType, at(i), &ScaleDecoderOption{Spec: e.spec, Metadata: e.metadata})
 		if e.prefixed {
 			item = utiles.TrimHex(item)
 		}

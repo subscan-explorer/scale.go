@@ -103,7 +103,11 @@ func TestPlanMatchesStandaloneDecoder(t *testing.T) {
 			require.Equal(t, codec.GetValue(), value)
 			require.Equal(t, codec.GetData().Offset, d.Data.Offset)
 			require.Equal(t, tc.raw, d.RawValue)
-			// EncodeWithOpt normalizes the standalone encoder's hex output.
+			// A BitVec decoder retains the exact bit count in its RawValue.
+			// Compare both encoders with and without the original bytes.
+			withOriginal := utiles.TrimHex(strings.ToLower(codec.(Encoder).Encode(value)))
+			require.Equal(t, withOriginal, originalHex(d.RawValue).encode(tc.typ, value, nil))
+			codec.Init(scaleBytes.EmptyScaleBytes(), &opt)
 			want := utiles.TrimHex(strings.ToLower(codec.(Encoder).Encode(value)))
 			require.Equal(t, want, Encode(tc.typ, value))
 		})

@@ -125,10 +125,10 @@ func (p *enumPlan) decode(s *ScaleDecoder, index int, keepRaw bool) any {
 }
 
 func (e *Enum) Encode(data interface{}) string {
-	return compileEnum(e).encode(data, e.Spec, e.Metadata, e.ValueList)
+	return compileEnum(e).encode(data, e.Spec, e.Metadata, e.ValueList, "")
 }
 
-func (p *enumPlan) encode(data any, spec int, metadata *MetadataStruct, values []string) string {
+func (p *enumPlan) encode(data any, spec int, metadata *MetadataStruct, values []string, original originalHex) string {
 	if p.numeric != nil {
 		if index, ok := p.byName[utiles.ToString(data)]; ok {
 			return utiles.U8Encode(utiles.StringToInt(p.mapping.Types[index]))
@@ -141,10 +141,12 @@ func (p *enumPlan) encode(data any, spec int, metadata *MetadataStruct, values [
 			if !ok {
 				continue
 			}
+			prefix := utiles.U8Encode(i)
+			payload := original.after(prefix)
 			if fields := p.inline[i]; fields != nil {
-				return utiles.U8Encode(i) + fields.encode(value, spec, metadata)
+				return prefix + fields.encode(value, spec, metadata, payload)
 			}
-			return utiles.U8Encode(i) + EncodeWithOpt(p.mapping.Types[i], value, &ScaleDecoderOption{Spec: spec, Metadata: metadata})
+			return prefix + payload.encode(p.mapping.Types[i], value, &ScaleDecoderOption{Spec: spec, Metadata: metadata})
 		}
 	case string:
 		if index, ok := p.byName[typed]; ok {

@@ -102,19 +102,19 @@ func (c *codecCacheEntry) decode(s *ScaleDecoder) any {
 	panic("missing decode plan")
 }
 
-func (c *codecCacheEntry) encode(data any, opt *ScaleDecoderOption) string {
+func (c *codecCacheEntry) encode(data any, opt *ScaleDecoderOption, original originalHex) string {
 	switch c.kind {
 	case structCodec:
-		return c.fields.encode(data, opt.Spec, opt.Metadata)
+		return c.fields.encode(data, opt.Spec, opt.Metadata, original)
 	case enumCodec:
-		return c.enum.encode(data, opt.Spec, opt.Metadata, opt.ValueList)
+		return c.enum.encode(data, opt.Spec, opt.Metadata, opt.ValueList, original)
 	case vecCodec:
 		opt.SubType = c.element
 		v := Vec{ScaleDecoder{SubType: c.element, Spec: opt.Spec, Metadata: opt.Metadata}}
-		return v.Encode(data)
+		return v.encode(data, original)
 	case optionCodec:
 		o := Option{ScaleDecoder{SubType: c.element, Spec: opt.Spec, Metadata: opt.Metadata}}
-		return o.Encode(data)
+		return o.encode(data, original)
 	case compactU32Codec:
 		return new(CompactU32).Encode(data)
 	case bytesCodec:
@@ -128,7 +128,7 @@ func (c *codecCacheEntry) encode(data any, opt *ScaleDecoderOption) string {
 	case hash256Codec:
 		return new(H256).Encode(data)
 	case bitVecCodec:
-		return new(BitVec).Encode(data)
+		return encodeBitVec(data, string(original))
 	}
 	panic("missing encode plan")
 }

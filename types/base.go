@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/itering/scale.go/internal/codec"
 	"github.com/itering/scale.go/source"
 	"github.com/itering/scale.go/types/scaleBytes"
 	"github.com/itering/scale.go/utiles"
@@ -291,6 +292,13 @@ func Encode(typeString string, data interface{}) string {
 }
 
 func EncodeWithOpt(typeString string, data interface{}, opt *ScaleDecoderOption) string {
+	if arg, ok := data.(codec.Argument); ok {
+		return originalHex(arg.Raw).encode(typeString, arg.Value, opt)
+	}
+	return originalHex("").encode(typeString, data, opt)
+}
+
+func (original originalHex) encode(typeString string, data any, opt *ScaleDecoderOption) string {
 	r := RuntimeType{}
 	if strings.EqualFold(typeString, "Null") {
 		return ""
@@ -309,14 +317,14 @@ func EncodeWithOpt(typeString string, data interface{}, opt *ScaleDecoderOption)
 	}
 	var raw string
 	if entry.kind != dynamicCodec {
-		raw = entry.encode(data, opt)
+		raw = entry.encode(data, opt, original)
 	} else {
 		decoder.Init(scaleBytes.EmptyScaleBytes(), opt)
 		encoder, ok := decoder.(Encoder)
 		if !ok {
 			panic(fmt.Sprintf("%s not implement Encode function", typeString))
 		}
-		raw = encoder.Encode(data)
+		raw = original.encodeDynamic(encoder, data)
 	}
 	return utiles.TrimHex(strings.ToLower(raw))
 }
