@@ -3,7 +3,6 @@ package types
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/itering/scale.go/types/scaleBytes"
@@ -29,26 +28,32 @@ func (e *Enum) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 	e.ScaleDecoder.Init(data, option)
 }
 
-func (e *Enum) Process() {
-	index := utiles.BytesToHex(e.NextBytes(1))
-	if utiles.U256(index) != nil {
-		e.Index = int(utiles.U256(index).Uint64())
-	}
-	if e.TypeMapping != nil {
-		// check c-like enum
-		isCLikeEnum := true
-		for _, subType := range e.TypeMapping.Types {
-			if !regexp.MustCompile("^[0-9]+$").MatchString(subType) {
-				isCLikeEnum = false
-				break
+// C-like enums store decimal discriminants in place of payload types.
+func (e *Enum) isCLike() bool {
+	for _, t := range e.TypeMapping.Types {
+		if t == "" {
+			return false
+		}
+		for i := 0; i < len(t); i++ {
+			if t[i] < '0' || t[i] > '9' {
+				return false
 			}
 		}
-		if isCLikeEnum {
-			rustEnum := make(map[int]string)
-			for index, v := range e.TypeMapping.Names {
-				rustEnum[utiles.StringToInt(e.TypeMapping.Types[index])] = v
+	}
+	return true
+}
+
+func (e *Enum) Process() {
+	e.Index = e.GetNextU8()
+	if e.TypeMapping != nil {
+		if e.isCLike() {
+			e.Value = ""
+			for i := len(e.TypeMapping.Names) - 1; i >= 0; i-- {
+				if utiles.StringToInt(e.TypeMapping.Types[i]) == e.Index {
+					e.Value = e.TypeMapping.Names[i]
+					break
+				}
 			}
-			e.Value = rustEnum[e.Index]
 			return
 		}
 		if len(e.TypeMapping.Types) <= e.Index {
@@ -77,14 +82,7 @@ func (e *Enum) Process() {
 func (e *Enum) Encode(data interface{}) string {
 	// struct
 	if e.TypeMapping != nil {
-		isCLikeEnum := true
-		for _, subType := range e.TypeMapping.Types {
-			if !regexp.MustCompile("^[0-9]+$").MatchString(subType) {
-				isCLikeEnum = false
-				break
-			}
-		}
-		if isCLikeEnum {
+		if e.isCLike() {
 			for k, v := range e.TypeMapping.Names {
 				if v == utiles.ToString(data) {
 					return utiles.U8Encode(utiles.StringToInt(e.TypeMapping.Types[k]))

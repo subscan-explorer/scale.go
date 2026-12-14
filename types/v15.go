@@ -165,7 +165,7 @@ func (m *MetadataV15Decoder) Process() {
 	result.Type = &metadataType
 
 	// apis
-	_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<RuntimeApiMetadataV15>").([]interface{}), &result.Apis)
+	result.Apis = decodeMetadataVec[RuntimeApiMetadata](&m.ScaleDecoder, "Vec<RuntimeApiMetadataV15>")
 	for index, api := range result.Apis {
 		for methodIndex, method := range api.Methods {
 			result.Apis[index].Methods[methodIndex].Outputs = metadataSiType[method.OutputsId]
@@ -189,7 +189,7 @@ func (m *MetadataV15Module) Process() {
 	m.MetadataV14Module.Process()
 	result := MetadataV15Module{}
 	_ = utiles.UnmarshalAny(m.Value, &result)
-	_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &result.Docs)
+	result.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 	m.Value = result
 }
 
@@ -207,8 +207,8 @@ type RuntimeApiMetadataV15 struct {
 func (m *RuntimeApiMetadataV15) Process() {
 	runtimeApiMetadata := RuntimeApiMetadata{}
 	runtimeApiMetadata.Name = m.ProcessAndUpdateData("Text").(string)
-	_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<RuntimeApiMethodMetadataV15>").([]interface{}), &runtimeApiMetadata.Methods)
-	_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &runtimeApiMetadata.Docs)
+	runtimeApiMetadata.Methods = decodeMetadataVec[RuntimeApiMethodMetadata](&m.ScaleDecoder, "Vec<RuntimeApiMethodMetadataV15>")
+	runtimeApiMetadata.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 	m.Value = runtimeApiMetadata
 }
 
@@ -237,9 +237,9 @@ func (r *RuntimeApiMethodMetadataV15) Process() {
 	ra := RuntimeApiMethodMetadata{}
 	ra.Name = r.ProcessAndUpdateData("Text").(string)
 
-	_ = utiles.UnmarshalAny(r.ProcessAndUpdateData("Vec<RuntimeApiMethodParamMetadataV15>").([]interface{}), &ra.Inputs)
+	ra.Inputs = decodeMetadataVec[RuntimeApiMethodParamMetadata](&r.ScaleDecoder, "Vec<RuntimeApiMethodParamMetadataV15>")
 	ra.OutputsId = r.ProcessAndUpdateData("SiLookupTypeId").(int)
-	_ = utiles.UnmarshalAny(r.ProcessAndUpdateData("Vec<Text>").([]interface{}), &ra.Docs)
+	ra.Docs = decodeMetadataVec[string](&r.ScaleDecoder, "Vec<Text>")
 	r.Value = ra
 }
 

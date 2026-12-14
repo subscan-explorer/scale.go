@@ -10,6 +10,18 @@ import (
 	"github.com/itering/scale.go/utiles"
 )
 
+// Most metadata vectors already contain the desired Go type. Retain the JSON
+// conversion for runtime overrides that return a different representation.
+func decodeMetadataVec[T any](d *ScaleDecoder, name string) []T {
+	items := d.ProcessAndUpdateData(name).([]any)
+	if values, ok := asTypedSlice[T](items); ok {
+		return values
+	}
+	var converted []T
+	_ = utiles.UnmarshalAny(items, &converted)
+	return converted
+}
+
 type MetadataModules struct {
 	Name                  string                         `json:"name"`
 	Prefix                string                         `json:"prefix"`

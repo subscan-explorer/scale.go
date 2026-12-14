@@ -181,11 +181,14 @@ func (s *ScaleDecoder) buildStruct() {
 }
 
 func (s *ScaleDecoder) ProcessAndUpdateData(typeString string) interface{} {
-	r := RuntimeType{Module: s.Module}
-	if value, ok := s.fastProcess(typeString); ok {
-		return value
+	if width, read := primitiveDecoder(typeString); read != nil {
+		s.requireRemainingBytes(width)
+		data := s.Data.GetNextBytes(width)
+		s.RawValue = utiles.BytesToHex(data)
+		return read(data)
 	}
 
+	r := RuntimeType{Module: s.Module}
 	decoder, subType, err := r.GetCodec(typeString, s.Spec)
 	if err != nil {
 		panic(fmt.Sprintf("Not found decoder class %s", typeString))
@@ -210,52 +213,46 @@ func (s *ScaleDecoder) ProcessAndUpdateData(typeString string) interface{} {
 	return decoder.GetValue()
 }
 
-func (s *ScaleDecoder) fastProcess(typeString string) (interface{}, bool) {
-	switch strings.ToLower(typeString) {
-	case "u8":
-		offsetStart := s.Data.Offset
-		s.requireRemainingBytes(1)
-		data := s.Data.GetNextBytes(1)
-		var value int
-		if len(data) > 0 {
-			value = int(data[0])
-		}
-		s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-		return value, true
-	case "u16":
-		offsetStart := s.Data.Offset
-		s.requireRemainingBytes(2)
-		data := s.Data.GetNextBytes(2)
-		var c [2]byte
-		copy(c[:], data)
-		s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-		return binary.LittleEndian.Uint16(c[:]), true
-	case "u32":
-		offsetStart := s.Data.Offset
-		s.requireRemainingBytes(4)
-		data := s.Data.GetNextBytes(4)
-		var c [4]byte
-		copy(c[:], data)
-		s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-		return binary.LittleEndian.Uint32(c[:]), true
-	case "u64":
-		offsetStart := s.Data.Offset
-		s.requireRemainingBytes(8)
-		data := s.Data.GetNextBytes(8)
-		var c [8]byte
-		copy(c[:], data)
-		s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-		return binary.LittleEndian.Uint64(c[:]), true
-	case "bool":
-		offsetStart := s.Data.Offset
-		s.requireRemainingBytes(1)
-		data := s.Data.GetNextBytes(1)
-		value := len(data) > 0 && data[0] == 1
-		s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-		return value, true
-	default:
-		return nil, false
+func primitiveDecoder(typeString string) (int, func([]byte) any) {
+	switch typeString {
+	case "u8", "U8":
+		return 1, func(b []byte) any { return int(b[0]) }
+	case "u16", "U16":
+		return 2, func(b []byte) any { return binary.LittleEndian.Uint16(b) }
+	case "u32", "U32":
+		return 4, func(b []byte) any { return binary.LittleEndian.Uint32(b) }
+	case "u64", "U64":
+		return 8, func(b []byte) any { return binary.LittleEndian.Uint64(b) }
 	}
+	if len(typeString) == 4 && strings.EqualFold(typeString, "bool") {
+		return 1, func(b []byte) any { return b[0] == 1 }
+	}
+	return 0, nil
+}
+
+// processElements preserves the last element's RawValue, just like repeated
+// ProcessAndUpdateData calls. Truncated input follows the usual error path.
+func (s *ScaleDecoder) processElements(subType string, count int) []any {
+	if count <= 0 {
+		return nil
+	}
+	remaining := s.Data.GetRemainingLength()
+	if width, read := primitiveDecoder(subType); read != nil && count <= remaining/width {
+		data := s.Data.GetNextBytes(count * width)
+		result := make([]any, count)
+		for i := range result {
+			result[i] = read(data[i*width:])
+		}
+		s.RawValue = utiles.BytesToHex(data[len(data)-width:])
+		return result
+	}
+
+	// Bound the reservation by the input, even for a malformed length prefix.
+	result := make([]any, 0, min(count, remaining))
+	for range count {
+		result = append(result, s.ProcessAndUpdateData(subType))
+	}
+	return result
 }
 
 func (s *ScaleDecoder) requireRemainingBytes(length int) {

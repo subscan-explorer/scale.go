@@ -74,8 +74,7 @@ func RegCustomTypes(registry map[string]source.TypeStruct) {
 
 			// subtype vec|option
 			if typeString[len(typeString)-1:] == ">" {
-				reg := regexp.MustCompile("^([^<]*)<(.+)>$")
-				typeParts := reg.FindStringSubmatch(typeString)
+				typeParts := genericTypePattern.FindStringSubmatch(typeString)
 				if len(typeParts) > 2 {
 					if strings.EqualFold(typeParts[1], "vec") {
 						subType := typeParts[2]

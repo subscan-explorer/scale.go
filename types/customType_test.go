@@ -12,17 +12,12 @@ import (
 
 func TestRegCustomTypesConcurrency(t *testing.T) {
 	wg := sync.WaitGroup{}
-	count := 0
-	for {
-		count++
+	for count := 1; count <= 101; count++ {
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			RegCustomTypes(map[string]source.TypeStruct{fmt.Sprintf("%d", count): {Type: "string", TypeString: "u32"}})
-			wg.Add(1)
-			wg.Done()
 		}()
-		if count > 100 {
-			break
-		}
 	}
 
 	wg.Wait()

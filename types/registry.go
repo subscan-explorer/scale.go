@@ -21,6 +21,12 @@ type RuntimeType struct {
 
 type CodecFactory func() Decoder
 
+type codecCacheKey struct {
+	module string
+	spec   int
+	name   string
+}
+
 type codecCacheEntry struct {
 	factory CodecFactory
 	subType string
@@ -34,12 +40,13 @@ type Special struct {
 var (
 	TypeRegistry        map[string]CodecFactory
 	TypeRegistryLock    = &sync.RWMutex{}
-	codecCache          = make(map[string]codecCacheEntry)
+	codecCache          = make(map[codecCacheKey]codecCacheEntry)
 	codecCacheLock      = &sync.RWMutex{}
 	specialRegistry     = make(map[string][]Special)
 	specialRegistryLock = &sync.RWMutex{}
 	V14Types            = make(map[string]source.TypeStruct)
 	V14TypesLock        = &sync.RWMutex{}
+	genericTypePattern  = regexp.MustCompile("^([^<]*)<(.+)>$")
 )
 
 func HasReg(typeName string) bool {
@@ -98,7 +105,7 @@ func regBaseType() {
 
 func resetCodecCache() {
 	codecCacheLock.Lock()
-	codecCache = make(map[string]codecCacheEntry)
+	codecCache = make(map[codecCacheKey]codecCacheEntry)
 	codecCacheLock.Unlock()
 }
 
@@ -128,9 +135,8 @@ func (r *RuntimeType) getCodecInstant(t string, spec int) (Decoder, CodecFactory
 }
 
 func (r *RuntimeType) GetCodec(typeString string, spec int) (Decoder, string, error) {
-	var typeParts []string
-	typeString = convert.ConvertType(typeString)
-	cacheKey := fmt.Sprintf("%s|%d|%s", r.Module, spec, typeString)
+	// Type conversion and parsing are only needed on a cache miss.
+	cacheKey := codecCacheKey{module: r.Module, spec: spec, name: strings.TrimSpace(typeString)}
 	codecCacheLock.RLock()
 	entry, ok := codecCache[cacheKey]
 	codecCacheLock.RUnlock()
@@ -138,6 +144,8 @@ func (r *RuntimeType) GetCodec(typeString string, spec int) (Decoder, string, er
 		return entry.factory(), entry.subType, nil
 	}
 
+	var typeParts []string
+	typeString = convert.ConvertType(typeString)
 	// complex
 	if typeString[len(typeString)-1:] == ">" {
 		decoder, factory, err := r.getCodecInstant(typeString, spec)
@@ -147,8 +155,7 @@ func (r *RuntimeType) GetCodec(typeString string, spec int) (Decoder, string, er
 			codecCacheLock.Unlock()
 			return decoder, "", nil
 		}
-		reg := regexp.MustCompile("^([^<]*)<(.+)>$")
-		typeParts = reg.FindStringSubmatch(typeString)
+		typeParts = genericTypePattern.FindStringSubmatch(typeString)
 	}
 
 	if len(typeParts) > 0 {

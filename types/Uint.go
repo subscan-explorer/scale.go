@@ -197,7 +197,6 @@ func (u *U256) Process() {
 }
 
 func (u *U256) Encode(value interface{}) string {
-	var raw string
 	switch v := value.(type) {
 	case nil:
 		return ""
@@ -220,15 +219,10 @@ func (u *U256) Encode(value interface{}) string {
 		bigVal := fmt.Sprintf("%064s", v.Text(16))
 		return utiles.BytesToHex(utiles.ReverseBytes(utiles.HexToBytes(bigVal)))
 	default:
-		values, ok := asInterfaceSlice(value)
+		encoder := sliceEncoder{subType: "U8", spec: -1, fixedLen: 32}
+		raw, ok := encoder.encode(value)
 		if !ok {
 			panic(fmt.Errorf("invalid U256 input: expected slice-like value, got %T (%v)", value, value))
-		}
-		if len(values) != 32 {
-			panic("fixed length not match")
-		}
-		for _, item := range values {
-			raw += EncodeWithOpt("U8", item, nil)
 		}
 		return raw
 	}

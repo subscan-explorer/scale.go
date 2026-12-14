@@ -104,6 +104,18 @@ func TestCompactBalance(t *testing.T) {
 	assert.Equal(t, "13000064a7b3b6e00d", Encode("Compact<Balance>", decimal.RequireFromString("1000000000000000000")))
 }
 
+func TestCompactBalanceIntegerBounds(t *testing.T) {
+	assert.Equal(t, "fc", Encode("Compact<Balance>", decimal.RequireFromString("63.99")))
+	assert.Equal(t, "0101", Encode("Compact<Balance>", decimal.New(64, 0)))
+	assert.Equal(t, "9101", Encode("Compact<Balance>", decimal.New(1, 2)))
+	assert.Equal(t, "", Encode("Compact<Balance>", decimal.RequireFromString("-0.1")))
+	assert.Equal(t, "070000000001", Encode("Compact<Balance>", uint64(1)<<32))
+	limit := new(big.Int).Lsh(big.NewInt(1), 67*8)
+	assert.Equal(t, "", Encode("Compact<Balance>", decimal.NewFromBigInt(limit, 0)))
+	maxValue := new(big.Int).Sub(limit, big.NewInt(1))
+	assert.Equal(t, strings.Repeat("ff", 68), Encode("Compact<Balance>", decimal.NewFromBigInt(maxValue, 0)))
+}
+
 func TestCompactU32EncodeLargeMode(t *testing.T) {
 	assert.Equal(t, "0300000040", Encode("Compact<u32>", uint32(1073741824)))
 	assert.Equal(t, "03ffffffff", Encode("Compact<u32>", uint32(4294967295)))

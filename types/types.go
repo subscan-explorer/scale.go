@@ -233,10 +233,7 @@ func (l *LogDigest) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption)
 }
 
 func (l *LogDigest) Process() {
-	index := utiles.BytesToHex(l.NextBytes(1))
-	if utiles.U256(index) != nil {
-		l.Index = int(utiles.U256(index).Uint64())
-	}
+	l.Index = l.GetNextU8()
 	indexType := l.ValueList[l.Index]
 	if indexType == "" {
 		panic(fmt.Sprintf("LogDigest index %d not in list", l.Index))
@@ -364,13 +361,11 @@ func (d *Data) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 }
 
 func (d *Data) Process() {
-	c := utiles.BytesToHex(d.NextBytes(1))
-	if c == "" || utiles.U256(c).Uint64() == 0 {
+	d.Index = d.GetNextU8()
+	if d.Index == 0 {
 		d.Value = map[string]interface{}{"None": nil}
 		return
 	}
-
-	d.Index = int(utiles.U256(c).Uint64())
 
 	if d.Index >= 1 && d.Index <= 33 {
 		data := d.NextBytes(d.Index - 1)
