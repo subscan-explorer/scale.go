@@ -94,6 +94,8 @@ func (s *ScaleDecoder) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOpti
 		}
 		s.RecursiveTime = option.recursiveTime
 	}
+	// Public and custom decoders may write to this map after Init. Internal
+	// plans bypass Init and only allocate it when processing portable types.
 	if len(s.DuplicateName) == 0 {
 		s.DuplicateName = make(map[string]int)
 	}
@@ -133,13 +135,23 @@ func (s *ScaleDecoder) TypeStructString() string {
 }
 
 func (s *ScaleDecoder) NextBytes(length int) []byte {
+	return s.nextBytes(length, true)
+}
+
+func (s *ScaleDecoder) nextBytes(length int, keepRaw bool) []byte {
 	data := s.Data.GetNextBytes(length)
-	s.RawValue += utiles.BytesToHex(data)
+	if keepRaw {
+		s.RawValue += utiles.BytesToHex(data)
+	}
 	return data
 }
 
 func (s *ScaleDecoder) GetNextU8() int {
-	b := s.NextBytes(1)
+	return s.getNextU8(true)
+}
+
+func (s *ScaleDecoder) getNextU8(keepRaw bool) int {
+	b := s.nextBytes(1, keepRaw)
 	if len(b) > 0 {
 		return int(b[0])
 	}
@@ -148,7 +160,7 @@ func (s *ScaleDecoder) GetNextU8() int {
 
 func (s *ScaleDecoder) getNextBool() bool {
 	data := s.NextBytes(1)
-	return utiles.BytesToHex(data) == "01"
+	return len(data) == 1 && data[0] == 1
 }
 
 // func (s *ScaleDecoder) reset() {
@@ -181,35 +193,46 @@ func (s *ScaleDecoder) buildStruct() {
 }
 
 func (s *ScaleDecoder) ProcessAndUpdateData(typeString string) interface{} {
+	return s.decodeValue(typeString, true)
+}
+
+// A nested value needs no hex copy when only its enclosing RawValue is visible.
+func (s *ScaleDecoder) decodeValue(typeString string, keepRaw bool) any {
+	start := s.Data.Offset
+	var value any
 	if width, read := primitiveDecoder(typeString); read != nil {
 		s.requireRemainingBytes(width)
-		data := s.Data.GetNextBytes(width)
-		s.RawValue = utiles.BytesToHex(data)
-		return read(data)
+		value = read(s.Data.GetNextBytes(width))
+	} else {
+		value = s.decodeCodec(typeString)
 	}
+	if keepRaw {
+		s.RawValue = utiles.BytesToHex(s.Data.Data[start:s.Data.Offset])
+	}
+	return value
+}
 
+func (s *ScaleDecoder) decodeCodec(typeString string) any {
 	r := RuntimeType{Module: s.Module}
-	decoder, subType, err := r.GetCodec(typeString, s.Spec)
+	decoder, entry, err := r.lookupCodec(typeString, s.Spec, true)
 	if err != nil {
 		panic(fmt.Sprintf("Not found decoder class %s", typeString))
 	}
 
-	offsetStart := s.Data.Offset
-
-	// init
-	option := ScaleDecoderOption{SubType: subType, Spec: s.Spec, Metadata: s.Metadata, Module: s.Module, TypeName: typeString}
-	decoder.Init(s.Data, &option)
-
-	// process do decode
-	decoder.Process()
-	elementData := decoder.GetData()
-	if internalCall := decoder.GetInternalCall(); len(internalCall) > 0 {
-		s.InternalCall = append(s.InternalCall, internalCall...)
+	// Commit the cursor and nested calls only on success. A plan never retains
+	// the input, the metadata or a mutable decoder between invocations.
+	if entry.kind != dynamicCodec {
+		child := ScaleDecoder{Data: s.Data, Metadata: s.Metadata, Spec: s.Spec, Module: s.Module, TypeName: typeString}
+		value := entry.decode(&child)
+		s.Data = child.Data
+		s.InternalCall = append(s.InternalCall, child.InternalCall...)
+		return value
 	}
-	s.Data.Offset = elementData.Offset
-	s.Data.Data = elementData.Data
-	s.RawValue = utiles.BytesToHex(s.Data.Data[offsetStart:s.Data.Offset])
-
+	option := ScaleDecoderOption{SubType: entry.subType, Spec: s.Spec, Metadata: s.Metadata, Module: s.Module, TypeName: typeString}
+	decoder.Init(s.Data, &option)
+	decoder.Process()
+	s.Data = decoder.GetData()
+	s.InternalCall = append(s.InternalCall, decoder.GetInternalCall()...)
 	return decoder.GetValue()
 }
 
@@ -232,7 +255,7 @@ func primitiveDecoder(typeString string) (int, func([]byte) any) {
 
 // processElements preserves the last element's RawValue, just like repeated
 // ProcessAndUpdateData calls. Truncated input follows the usual error path.
-func (s *ScaleDecoder) processElements(subType string, count int) []any {
+func (s *ScaleDecoder) processElements(subType string, count int, keepRaw bool) []any {
 	if count <= 0 {
 		return nil
 	}
@@ -243,14 +266,16 @@ func (s *ScaleDecoder) processElements(subType string, count int) []any {
 		for i := range result {
 			result[i] = read(data[i*width:])
 		}
-		s.RawValue = utiles.BytesToHex(data[len(data)-width:])
+		if keepRaw {
+			s.RawValue = utiles.BytesToHex(data[len(data)-width:])
+		}
 		return result
 	}
 
 	// Bound the reservation by the input, even for a malformed length prefix.
 	result := make([]any, 0, min(count, remaining))
 	for range count {
-		result = append(result, s.ProcessAndUpdateData(subType))
+		result = append(result, s.decodeValue(subType, keepRaw))
 	}
 	return result
 }
@@ -274,21 +299,26 @@ func EncodeWithOpt(typeString string, data interface{}, opt *ScaleDecoderOption)
 		opt = &ScaleDecoderOption{Spec: -1}
 	}
 	opt.TypeName = typeString
-	decoder, subType, err := r.GetCodec(typeString, opt.Spec)
+	decoder, entry, err := r.lookupCodec(typeString, opt.Spec, true)
 	if err != nil {
 		panic(fmt.Sprintf("Not found decoder class %s", typeString))
 	}
-	opt.SubType = subType
-	decoder.Init(scaleBytes.EmptyScaleBytes(), opt)
-	dataVal := data
-	if dataVal == nil {
-		dataVal = ""
+	opt.SubType = entry.subType
+	if data == nil {
+		data = ""
 	}
-	encoder, ok := decoder.(Encoder)
-	if !ok {
-		panic(fmt.Sprintf("%s not implement Encode function", typeString))
+	var raw string
+	if entry.kind != dynamicCodec {
+		raw = entry.encode(data, opt)
+	} else {
+		decoder.Init(scaleBytes.EmptyScaleBytes(), opt)
+		encoder, ok := decoder.(Encoder)
+		if !ok {
+			panic(fmt.Sprintf("%s not implement Encode function", typeString))
+		}
+		raw = encoder.Encode(data)
 	}
-	return utiles.TrimHex(strings.ToLower(encoder.Encode(dataVal)))
+	return utiles.TrimHex(strings.ToLower(raw))
 }
 
 func EqTypeStringWithTypeStruct(typeString string, dest *source.TypeStruct) bool {

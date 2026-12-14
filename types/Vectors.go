@@ -41,11 +41,15 @@ func (v *Vec) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 }
 
 func (v *Vec) Process() {
-	elementCount := v.ProcessAndUpdateData("Compact<u32>").(int)
+	v.Value = v.decodeVec(true)
+}
+
+func (s *ScaleDecoder) decodeVec(keepRaw bool) []any {
+	elementCount := s.decodeValue("Compact<u32>", keepRaw).(int)
 	if elementCount > maxVecLength {
-		panic(fmt.Sprintf("Vec length %d exceeds %d with subType %s", elementCount, maxVecLength, v.SubType))
+		panic(fmt.Sprintf("Vec length %d exceeds %d with subType %s", elementCount, maxVecLength, s.SubType))
 	}
-	v.Value = v.processElements(v.SubType, elementCount)
+	return s.processElements(s.SubType, elementCount, keepRaw)
 }
 
 func (v *Vec) Encode(value interface{}) string {

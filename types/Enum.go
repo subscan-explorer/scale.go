@@ -43,84 +43,123 @@ func (e *Enum) isCLike() bool {
 	return true
 }
 
+type enumPlan struct {
+	mapping *TypeMapping
+	values  []string
+	byName  map[string]int
+	numeric map[int]string
+	inline  map[int]structPlan
+}
+
+func compileEnum(e *Enum) *enumPlan {
+	p := &enumPlan{mapping: e.TypeMapping, values: e.ValueList}
+	if p.mapping == nil {
+		return p
+	}
+	p.byName = make(map[string]int, len(p.mapping.Names))
+	for i, name := range p.mapping.Names {
+		if _, exists := p.byName[name]; !exists {
+			p.byName[name] = i
+		}
+	}
+	if e.isCLike() {
+		p.numeric = make(map[int]string, len(p.mapping.Names))
+		for i, name := range p.mapping.Names {
+			// The last name wins for duplicate discriminants.
+			p.numeric[utiles.StringToInt(p.mapping.Types[i])] = name
+		}
+		return p
+	}
+	for i, t := range p.mapping.Types {
+		if !strings.HasPrefix(t, "[[") {
+			continue
+		}
+		var pairs [][]string
+		if json.Unmarshal([]byte(t), &pairs) != nil || len(pairs) == 0 || len(pairs[0]) != 2 {
+			continue
+		}
+		fields := make(structPlan, len(pairs))
+		for j, pair := range pairs {
+			if len(pair) < 2 {
+				// Leave malformed variants on the dynamic error path.
+				fields = nil
+				break
+			}
+			fields[j] = compileField(pair[0], pair[1])
+		}
+		if p.inline == nil {
+			p.inline = make(map[int]structPlan)
+		}
+		p.inline[i] = fields
+	}
+	return p
+}
+
 func (e *Enum) Process() {
 	e.Index = e.GetNextU8()
-	if e.TypeMapping != nil {
-		if e.isCLike() {
-			e.Value = ""
-			for i := len(e.TypeMapping.Names) - 1; i >= 0; i-- {
-				if utiles.StringToInt(e.TypeMapping.Types[i]) == e.Index {
-					e.Value = e.TypeMapping.Names[i]
-					break
-				}
-			}
-			return
+	e.Value = compileEnum(e).decode(&e.ScaleDecoder, e.Index, true)
+}
+
+func (p *enumPlan) decode(s *ScaleDecoder, index int, keepRaw bool) any {
+	if p.numeric != nil {
+		return p.numeric[index]
+	}
+	if p.mapping != nil {
+		if index >= len(p.mapping.Types) {
+			panic(fmt.Errorf("type %s index out of range [%d] with length %d", s.TypeName, index, len(p.mapping.Types)))
 		}
-		if len(e.TypeMapping.Types) <= e.Index {
-			panic(fmt.Errorf("type %s index out of range [%d] with length %d", e.TypeName, e.Index, len(e.TypeMapping.Types)))
-		}
-		if subType := e.TypeMapping.Types[e.Index]; subType != "" {
-			// struct subType
-			var typeMap [][]string
-			if len(subType) > 4 && subType[0:2] == "[[" && json.Unmarshal([]byte(subType), &typeMap) == nil && len(typeMap) > 0 && len(typeMap[0]) == 2 {
-				result := make(map[string]interface{})
-				for _, v := range typeMap {
-					result[v[0]] = e.ProcessAndUpdateData(v[1])
-				}
-				e.Value = map[string]interface{}{e.TypeMapping.Names[e.Index]: result}
-				return
+		if subType := p.mapping.Types[index]; subType != "" {
+			var value any
+			if fields := p.inline[index]; fields != nil {
+				value = fields.decode(s, keepRaw)
+			} else {
+				value = s.decodeValue(subType, keepRaw)
 			}
-			e.Value = map[string]interface{}{e.TypeMapping.Names[e.Index]: e.ProcessAndUpdateData(subType)}
-			return
+			return map[string]any{p.mapping.Names[index]: value}
 		}
 	}
-	if e.ValueList[e.Index] != "" {
-		e.Value = e.ValueList[e.Index]
+	if name := p.values[index]; name != "" {
+		return name
 	}
+	return s.Value
 }
 
 func (e *Enum) Encode(data interface{}) string {
-	// struct
-	if e.TypeMapping != nil {
-		if e.isCLike() {
-			for k, v := range e.TypeMapping.Names {
-				if v == utiles.ToString(data) {
-					return utiles.U8Encode(utiles.StringToInt(e.TypeMapping.Types[k]))
-				}
-			}
-		}
-		switch dataValue := data.(type) {
-		case map[string]interface{}:
-			for enumKey, value := range dataValue {
-				index := 0
-				for k, v := range e.TypeMapping.Names {
-					if v == enumKey {
-						subType := e.TypeMapping.Types[k]
-						var typeMap [][]string
-						if len(subType) > 4 && subType[0:2] == "[[" && json.Unmarshal([]byte(subType), &typeMap) == nil && len(typeMap) > 0 && len(typeMap[0]) == 2 {
-							var raw string
-							valueStruct := value.(map[string]interface{})
-							for _, st := range typeMap {
-								raw += EncodeWithOpt(st[1], valueStruct[st[0]], &ScaleDecoderOption{Spec: e.Spec, Metadata: e.Metadata})
-							}
-							return utiles.U8Encode(index) + raw
-						}
-						return utiles.U8Encode(index) + EncodeWithOpt(subType, value, &ScaleDecoderOption{Spec: e.Spec, Metadata: e.Metadata})
-					}
-					index++
-				}
-			}
-		case string:
-			for index, v := range e.TypeMapping.Names {
-				if v == dataValue {
-					return utiles.U8Encode(index)
-				}
-			}
+	return compileEnum(e).encode(data, e.Spec, e.Metadata, e.ValueList)
+}
+
+func (p *enumPlan) encode(data any, spec int, metadata *MetadataStruct, values []string) string {
+	if p.numeric != nil {
+		if index, ok := p.byName[utiles.ToString(data)]; ok {
+			return utiles.U8Encode(utiles.StringToInt(p.mapping.Types[index]))
 		}
 	}
-	for index, v := range e.ValueList {
-		if utiles.ToString(data) == v {
+	switch typed := data.(type) {
+	case map[string]any:
+		for key, value := range typed {
+			i, ok := p.byName[key]
+			if !ok {
+				continue
+			}
+			if fields := p.inline[i]; fields != nil {
+				return utiles.U8Encode(i) + fields.encode(value, spec, metadata)
+			}
+			return utiles.U8Encode(i) + EncodeWithOpt(p.mapping.Types[i], value, &ScaleDecoderOption{Spec: spec, Metadata: metadata})
+		}
+	case string:
+		if index, ok := p.byName[typed]; ok {
 			return utiles.U8Encode(index)
+		}
+	}
+	if len(p.values) != 0 {
+		values = p.values
+	}
+	if len(values) != 0 {
+		name := utiles.ToString(data)
+		for i, v := range values {
+			if v == name {
+				return utiles.U8Encode(i)
+			}
 		}
 	}
 	return ""

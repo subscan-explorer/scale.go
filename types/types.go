@@ -563,13 +563,24 @@ type BitVec struct {
 }
 
 func (b *BitVec) Process() {
-	length := b.ProcessAndUpdateData("Compact<u32>").(int)
-	u8a := b.NextBytes(int(math.Ceil(float64(length) / 8)))
-	var value []string
-	for _, v := range u8a {
-		value = append(value, fmt.Sprintf("%08b", v))
+	b.Value = b.decodeBitVec(true)
+}
+
+func (s *ScaleDecoder) decodeBitVec(keepRaw bool) string {
+	length := s.decodeValue("Compact<u32>", keepRaw).(int)
+	data := s.nextBytes(int(math.Ceil(float64(length)/8)), keepRaw)
+	var value strings.Builder
+	value.Grow(2 + len(data)*9)
+	value.WriteString("0b")
+	for i, v := range data {
+		if i > 0 {
+			value.WriteByte('_')
+		}
+		for bit := 7; bit >= 0; bit-- {
+			value.WriteByte('0' + (v >> bit & 1))
+		}
 	}
-	b.Value = "0b" + strings.Join(value, "_")
+	return value.String()
 }
 
 func (b *BitVec) TypeStructString() string {

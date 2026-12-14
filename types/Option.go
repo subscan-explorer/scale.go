@@ -1,24 +1,24 @@
 package types
 
-import (
-	"fmt"
-
-	"github.com/itering/scale.go/utiles"
-)
+import "fmt"
 
 type Option struct {
 	ScaleDecoder
 }
 
 func (o *Option) Process() {
-	optionFlag := o.NextBytes(1)
-	if o.SubType != "" && utiles.BytesToHex(optionFlag) != "00" {
-		if o.SubType == "bool" {
-			o.Value = utiles.BytesToHex(optionFlag) == "01"
-			return
-		}
-		o.Value = o.ProcessAndUpdateData(o.SubType)
+	o.Value = o.decodeOption(true)
+}
+
+func (s *ScaleDecoder) decodeOption(keepRaw bool) any {
+	flag := s.nextBytes(1, keepRaw)
+	if s.SubType == "" || len(flag) != 0 && flag[0] == 0 {
+		return s.Value
 	}
+	if s.SubType == "bool" {
+		return len(flag) != 0 && flag[0] == 1
+	}
+	return s.decodeValue(s.SubType, keepRaw)
 }
 
 func (o *Option) Encode(value interface{}) string {

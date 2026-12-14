@@ -18,6 +18,10 @@ type Compact struct {
 }
 
 func (c *Compact) ProcessCompactBytes() {
+	c.processCompactBytes(true)
+}
+
+func (c *Compact) processCompactBytes(keepRaw bool) {
 	c.CompactLength = 1
 	if c.Data.GetRemainingLength() > 0 {
 		header := c.Data.Data[c.Data.Offset]
@@ -27,7 +31,7 @@ func (c *Compact) ProcessCompactBytes() {
 			c.CompactLength = 1 << mode
 		}
 	}
-	c.CompactBytes = c.NextBytes(c.CompactLength)
+	c.CompactBytes = c.nextBytes(c.CompactLength, keepRaw)
 	if c.CompactLength > 4 {
 		// The big-integer mode uses a separate length byte.
 		c.CompactBytes = c.CompactBytes[1:]
@@ -44,7 +48,7 @@ func (c *Compact) Process() {
 		return
 	}
 	s := ScaleDecoder{TypeString: c.SubType, Data: scaleBytes.ScaleBytes{Data: c.compactBytesForSubType()}}
-	byteData := s.ProcessAndUpdateData(c.SubType)
+	byteData := s.decodeValue(c.SubType, false)
 	var divValue uint64 = 1
 	if c.CompactLength <= 4 {
 		divValue = 4
@@ -176,7 +180,11 @@ func (c *CompactU32) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption
 }
 
 func (c *CompactU32) Process() {
-	c.ProcessCompactBytes()
+	c.process(true)
+}
+
+func (c *CompactU32) process(keepRaw bool) {
+	c.processCompactBytes(keepRaw)
 	c.requireCompleteCompactBytes()
 	var b [8]byte
 	copy(b[:], c.CompactBytes)

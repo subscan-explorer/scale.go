@@ -9,12 +9,19 @@ import (
 type Bytes struct{ ScaleDecoder }
 
 func (b *Bytes) Process() {
-	length := b.ProcessAndUpdateData("Compact<u32>").(int)
-	if value := b.NextBytes(length); utiles.IsASCII(value) {
-		b.Value = string(value)
-	} else {
-		b.Value = utiles.AddHex(utiles.BytesToHex(value))
+	b.Value = bytesValue(b.readByteVector(true))
+}
+
+func (s *ScaleDecoder) readByteVector(keepRaw bool) []byte {
+	length := s.decodeValue("Compact<u32>", keepRaw).(int)
+	return s.nextBytes(length, keepRaw)
+}
+
+func bytesValue(value []byte) string {
+	if utiles.IsASCII(value) {
+		return string(value)
 	}
+	return utiles.AddHex(utiles.BytesToHex(value))
 }
 
 func (b *Bytes) Encode(value interface{}) string {
@@ -22,7 +29,7 @@ func (b *Bytes) Encode(value interface{}) string {
 	if !ok {
 		panic("invalid bytes input")
 	}
-	var bytes []byte
+
 	if strings.HasPrefix(valueStr, "0x") {
 		valueStr = utiles.TrimHex(valueStr)
 		if len(valueStr)%2 == 1 {
@@ -31,8 +38,7 @@ func (b *Bytes) Encode(value interface{}) string {
 	} else {
 		valueStr = utiles.BytesToHex([]byte(valueStr))
 	}
-	bytes = utiles.HexToBytes(valueStr)
-	return Encode("Compact<u32>", len(bytes)) + valueStr
+	return Encode("Compact<u32>", len(utiles.TrimHex(valueStr))/2) + valueStr
 }
 
 func (b *Bytes) TypeStructString() string {
@@ -42,7 +48,7 @@ func (b *Bytes) TypeStructString() string {
 type HexBytes struct{ ScaleDecoder }
 
 func (h *HexBytes) Process() {
-	h.Value = utiles.AddHex(utiles.BytesToHex(h.NextBytes(h.ProcessAndUpdateData("Compact<u32>").(int))))
+	h.Value = utiles.AddHex(utiles.BytesToHex(h.readByteVector(true)))
 }
 
 func (h *HexBytes) Encode(value interface{}) string {
@@ -54,8 +60,7 @@ func (h *HexBytes) Encode(value interface{}) string {
 	if len(valueStr)%2 == 1 {
 		valueStr += "0"
 	}
-	bytes := utiles.HexToBytes(valueStr)
-	return Encode("Compact<u32>", len(bytes)) + valueStr
+	return Encode("Compact<u32>", len(utiles.TrimHex(valueStr))/2) + valueStr
 }
 
 func (h *HexBytes) TypeStructString() string {

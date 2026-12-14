@@ -93,7 +93,11 @@ func (e *EventRecord) Process() map[string]interface{} {
 		}
 		e.Params = append(e.Params, param)
 	}
-	e.ParamsRaw = utiles.BytesToHex(e.Data.Data[offset:e.Data.Offset])
+	if len(e.Event.Args) == 1 {
+		e.ParamsRaw = e.RawValue
+	} else {
+		e.ParamsRaw = utiles.BytesToHex(e.Data.Data[offset:e.Data.Offset])
+	}
 
 	if e.Metadata.MetadataVersion >= 5 {
 		if topic := e.ProcessAndUpdateData("Vec<Hash>"); topic != nil {

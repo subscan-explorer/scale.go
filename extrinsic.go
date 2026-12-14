@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	scaleType "github.com/itering/scale.go/types"
 	"github.com/itering/scale.go/types/scaleBytes"
@@ -83,15 +84,51 @@ func (e *ExtrinsicDecoder) generateHash() string {
 	return blake2_256(extrinsicData)
 }
 
-func signedExtensionsWithExtra(signedExtensions []scaleType.SignedExtensions) []scaleType.SignedExtensions {
-	filtered := make([]scaleType.SignedExtensions, 0, len(signedExtensions))
-	for _, ext := range signedExtensions {
-		if ext.TypeString == "NULL" {
+// Cache one immutable wire layout per extension version. The same version can
+// describe different catalogs on different chains. Check the ordered entries
+// on each hit, including in-place edits to the public metadata slices.
+type extensionPlan []scaleType.SignedExtensions
+
+var extensionPlans [256]atomic.Pointer[extensionPlan]
+
+func (p extensionPlan) matches(m *scaleType.ExtrinsicMetadata, version int) bool {
+	for _, layout := range m.TransactionExtensionsByVersion {
+		if layout.Version != version {
 			continue
 		}
-		filtered = append(filtered, ext)
+		if len(layout.Extensions) != len(p) {
+			return false
+		}
+		for i, index := range layout.Extensions {
+			if index < 0 || index >= len(m.TransactionExtensions) {
+				return false
+			}
+			ext := m.TransactionExtensions[index]
+			if p[i].Identifier != ext.Identifier || p[i].TypeString != ext.TypeString ||
+				p[i].Type != ext.Type || p[i].AdditionalSigned != ext.Implicit {
+				return false
+			}
+		}
+		return true
 	}
-	return filtered
+	return false
+}
+
+func generalExtensions(m *scaleType.ExtrinsicMetadata, version int) ([]scaleType.SignedExtensions, error) {
+	if m == nil || version < 0 || version >= len(extensionPlans) || len(m.TransactionExtensionsByVersion) == 0 {
+		return m.ExtensionsForVersion(version)
+	}
+	slot := &extensionPlans[version]
+	if p := slot.Load(); p != nil && p.matches(m, version) {
+		return *p, nil
+	}
+	extensions, err := m.ExtensionsForVersion(version)
+	if err != nil {
+		return nil, err
+	}
+	p := extensionPlan(extensions)
+	slot.Store(&p)
+	return extensions, nil
 }
 
 func extractTip(value interface{}) decimal.Decimal {
@@ -177,8 +214,10 @@ func (e *ExtrinsicDecoder) decodeExtrinsicExtra(result *GenericExtrinsic) bool {
 	}
 
 	result.SignedExtensions = make(map[string]interface{})
-	extensions := signedExtensionsWithExtra(e.Metadata.Extrinsic.SignedExtensions)
-	for _, ext := range extensions {
+	for _, ext := range e.Metadata.Extrinsic.SignedExtensions {
+		if ext.TypeString == "NULL" {
+			continue
+		}
 		value := e.ProcessAndUpdateData(ext.TypeString)
 		switch ext.Identifier {
 		case "CheckMortality":
@@ -201,18 +240,17 @@ func (e *ExtrinsicDecoder) decodeExtrinsicExtra(result *GenericExtrinsic) bool {
 // than a signed preamble. Preserve every extension for lossless re-encoding and
 // expose the common fields to callers that index accounts and transaction fees.
 func (e *ExtrinsicDecoder) decodeGeneralExtensions(result *GenericExtrinsic) {
-	extensions, err := e.Metadata.Extrinsic.ExtensionsForVersion(result.TransactionExtensionVersion)
+	extensions, err := generalExtensions(e.Metadata.Extrinsic, result.TransactionExtensionVersion)
 	if err != nil {
 		panic(fmt.Errorf("decode general extrinsic: %w", err))
 	}
 	result.SignedExtensions = make(map[string]interface{}, len(extensions))
 	for _, ext := range extensions {
-		start := e.Data.Offset
 		value := e.ProcessAndUpdateData(ext.TypeString)
 		result.SignedExtensions[ext.Identifier] = value
 		switch ext.Identifier {
 		case "CheckMortality":
-			result.Era = utiles.BytesToHex(e.Data.Data[start:e.Data.Offset])
+			result.Era = e.RawValue
 			e.Era = result.Era
 		case "CheckNonce":
 			if nonce, ok := extractNonce(value); ok {
@@ -417,7 +455,11 @@ func (e *ExtrinsicDecoder) Process() {
 	for _, arg := range call.Call.Args {
 		e.Params = append(e.Params, ExtrinsicParam{Name: arg.Name, Type: arg.Type, Value: e.ProcessAndUpdateData(arg.Type), TypeName: arg.TypeName})
 	}
-	e.ParamsRaw = utiles.BytesToHex(e.Data.Data[offset:e.Data.Offset])
+	if len(call.Call.Args) == 1 {
+		e.ParamsRaw = e.RawValue
+	} else {
+		e.ParamsRaw = utiles.BytesToHex(e.Data.Data[offset:e.Data.Offset])
+	}
 
 	if e.ContainsTransaction {
 		result.AccountId = e.Address
@@ -494,7 +536,7 @@ func (g *GenericExtrinsic) Encode(opt *scaleType.ScaleDecoderOption) (string, er
 			}
 		}
 	} else if g.VersionInfo == "45" {
-		extensions, err := opt.Metadata.Extrinsic.ExtensionsForVersion(g.TransactionExtensionVersion)
+		extensions, err := generalExtensions(opt.Metadata.Extrinsic, g.TransactionExtensionVersion)
 		if err != nil {
 			return "", fmt.Errorf("encode general extrinsic: %w", err)
 		}
@@ -523,7 +565,7 @@ func (g *GenericExtrinsic) Encode(opt *scaleType.ScaleDecoderOption) (string, er
 		data = data + utiles.TrimHex(scaleType.EncodeWithOpt(arg.Type, g.Params[index].Value, opt))
 	}
 
-	return scaleType.Encode("Compact<u32>", len(utiles.HexToBytes(data))) + data, nil
+	return scaleType.Encode("Compact<u32>", len(utiles.TrimHex(data))/2) + data, nil
 }
 
 // ToMap GenericExtrinsic convert to map[string]interface

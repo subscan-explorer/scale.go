@@ -27,11 +27,6 @@ type codecCacheKey struct {
 	name   string
 }
 
-type codecCacheEntry struct {
-	factory CodecFactory
-	subType string
-}
-
 type Special struct {
 	Version  []int
 	Registry CodecFactory
@@ -40,7 +35,7 @@ type Special struct {
 var (
 	TypeRegistry        map[string]CodecFactory
 	TypeRegistryLock    = &sync.RWMutex{}
-	codecCache          = make(map[codecCacheKey]codecCacheEntry)
+	codecCache          = make(map[codecCacheKey]*codecCacheEntry)
 	codecCacheLock      = &sync.RWMutex{}
 	specialRegistry     = make(map[string][]Special)
 	specialRegistryLock = &sync.RWMutex{}
@@ -105,7 +100,7 @@ func regBaseType() {
 
 func resetCodecCache() {
 	codecCacheLock.Lock()
-	codecCache = make(map[codecCacheKey]codecCacheEntry)
+	codecCache = make(map[codecCacheKey]*codecCacheEntry)
 	codecCacheLock.Unlock()
 }
 
@@ -135,77 +130,70 @@ func (r *RuntimeType) getCodecInstant(t string, spec int) (Decoder, CodecFactory
 }
 
 func (r *RuntimeType) GetCodec(typeString string, spec int) (Decoder, string, error) {
-	// Type conversion and parsing are only needed on a cache miss.
-	cacheKey := codecCacheKey{module: r.Module, spec: spec, name: strings.TrimSpace(typeString)}
+	decoder, entry, err := r.lookupCodec(typeString, spec, false)
+	if err != nil {
+		return nil, "", err
+	}
+	return decoder, entry.subType, nil
+}
+
+// Public GetCodec always returns a fresh decoder. Internal callers can execute
+// a cached layout directly, keeping all input and output state per invocation.
+func (r *RuntimeType) lookupCodec(typeString string, spec int, usePlan bool) (Decoder, *codecCacheEntry, error) {
+	key := codecCacheKey{module: r.Module, spec: spec, name: strings.TrimSpace(typeString)}
 	codecCacheLock.RLock()
-	entry, ok := codecCache[cacheKey]
+	// Publish a miss only into the cache generation observed here. A type
+	// registration can replace the map while the factory is running.
+	cache := codecCache
+	entry := cache[key]
 	codecCacheLock.RUnlock()
-	if ok {
-		return entry.factory(), entry.subType, nil
+	if entry != nil {
+		if usePlan && entry.kind != dynamicCodec {
+			return nil, entry, nil
+		}
+		return entry.factory(), entry, nil
 	}
 
-	var typeParts []string
 	typeString = convert.ConvertType(typeString)
-	// complex
-	if typeString[len(typeString)-1:] == ">" {
-		decoder, factory, err := r.getCodecInstant(typeString, spec)
-		if err == nil {
-			codecCacheLock.Lock()
-			codecCache[cacheKey] = codecCacheEntry{factory: factory, subType: ""}
-			codecCacheLock.Unlock()
-			return decoder, "", nil
-		}
-		typeParts = genericTypePattern.FindStringSubmatch(typeString)
-	}
-
-	if len(typeParts) > 0 {
-		decoder, factory, err := r.getCodecInstant(typeParts[1], spec)
-		if err == nil {
-			codecCacheLock.Lock()
-			codecCache[cacheKey] = codecCacheEntry{factory: factory, subType: typeParts[2]}
-			codecCacheLock.Unlock()
-			return decoder, typeParts[2], nil
-		}
-	} else {
-		decoder, factory, err := r.getCodecInstant(typeString, spec)
-		if err == nil {
-			codecCacheLock.Lock()
-			codecCache[cacheKey] = codecCacheEntry{factory: factory, subType: ""}
-			codecCacheLock.Unlock()
-			return decoder, "", nil
+	decoder, factory, err := r.getCodecInstant(typeString, spec)
+	subType := ""
+	if err != nil && strings.HasSuffix(typeString, ">") {
+		if parts := genericTypePattern.FindStringSubmatch(typeString); len(parts) > 0 {
+			decoder, factory, err = r.getCodecInstant(parts[1], spec)
+			subType = parts[2]
 		}
 	}
-
-	// Tuple
-	if typeString != "()" && string(typeString[0]) == "(" && typeString[len(typeString)-1:] == ")" {
-		decoder, _, err := r.getCodecInstant("Struct", spec)
+	if err != nil && typeString != "()" && strings.HasPrefix(typeString, "(") && strings.HasSuffix(typeString, ")") {
+		decoder, _, err = r.getCodecInstant("Struct", spec)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		s, ok := decoder.(*Struct)
 		if !ok {
-			return nil, "", fmt.Errorf("invalid struct decoder for %s", typeString)
+			return nil, nil, fmt.Errorf("invalid struct decoder for %s", typeString)
 		}
 		s.TypeString = typeString
 		s.buildStruct()
-		codecCacheLock.Lock()
-		codecCache[cacheKey] = codecCacheEntry{factory: func() Decoder {
+		factory = func() Decoder {
 			clone := Struct{}
 			clone.TypeString = typeString
 			clone.buildStruct()
 			return &clone
-		}, subType: ""}
-		codecCacheLock.Unlock()
-		return s, "", nil
+		}
+	}
+	if err != nil {
+		if i := strings.LastIndex(typeString, "::"); i >= 0 && typeString != "::" {
+			return r.lookupCodec(typeString[i+2:], spec, usePlan)
+		}
+		return nil, nil, fmt.Errorf("scale codec type nil %s", typeString)
 	}
 
-	// namespace
-	if strings.Contains(typeString, "::") && typeString != "::" {
-		namespaceSlice := strings.Split(typeString, "::")
-		return r.GetCodec(namespaceSlice[len(namespaceSlice)-1], spec)
-	}
-
-	return nil, "", fmt.Errorf("scale codec type nil %s", typeString)
+	entry = &codecCacheEntry{factory: factory, subType: subType}
+	entry.compile(decoder)
+	codecCacheLock.Lock()
+	cache[key] = entry
+	codecCacheLock.Unlock()
+	return decoder, entry, nil
 }
 
 func (r *RuntimeType) specialVersionCodec(t string, spec int) (CodecFactory, error) {

@@ -32,7 +32,7 @@ func (f *FixedArray) Process() {
 			}
 			return
 		}
-		f.Value = f.processElements(f.SubType, f.FixedLength)
+		f.Value = f.processElements(f.SubType, f.FixedLength, true)
 	} else {
 		f.GetNextU8()
 	}
