@@ -21,6 +21,37 @@ func TestBytesAndHexBytes(t *testing.T) {
 	assert.Equal(t, hexRaw, Encode("HexBytes", "0x0102"))
 }
 
+func TestCompactU32Modes(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		value uint32
+	}{
+		{"fc", 63},
+		{"0101", 64},
+		{"fdff", 16383},
+		{"02000100", 16384},
+		{"feffffff", 1<<30 - 1},
+		{"0300000040", 1 << 30},
+		{"03ffffffff", 1<<32 - 1},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			input := utiles.HexToBytes("ff" + tc.raw + "ab")
+			var c CompactU32
+			c.Init(scaleBytes.ScaleBytes{Data: input, Offset: 1}, nil)
+			c.Process()
+			assert.Equal(t, int(tc.value), c.Value)
+			assert.Equal(t, tc.raw, c.RawValue)
+			assert.Equal(t, len(input)-2, c.CompactLength)
+			assert.Equal(t, len(input)-1, c.Data.Offset)
+			assert.Equal(t, tc.raw, Encode("Compact<u32>", tc.value))
+			for i := 1; i < len(input)-1; i++ {
+				c.Init(scaleBytes.ScaleBytes{Data: input[:i], Offset: 1}, nil)
+				assert.Panics(t, c.Process)
+			}
+		})
+	}
+}
+
 func TestOptionBool(t *testing.T) {
 	m := ScaleDecoder{}
 	m.Init(scaleBytes.ScaleBytes{Data: utiles.HexToBytes("01")}, &ScaleDecoderOption{SubType: "bool"})

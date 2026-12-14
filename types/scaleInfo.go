@@ -144,12 +144,15 @@ type ScaleInfo struct {
 
 func (s *ScaleInfo) ProcessSiType(id2Portable map[int]SiType) {
 	elementCount := len(id2Portable)
+	if s.DuplicateName == nil {
+		s.DuplicateName = make(map[string]int)
+	}
 	for i := 0; i < elementCount; i++ {
 		if typeName := s.nameSiType(id2Portable[i], -1); typeName != "" {
 			s.DuplicateName[typeName] = s.DuplicateName[typeName] + 1
 		}
 	}
-	s.RegisteredSiType = make(map[int]string)
+	s.RegisteredSiType = make(map[int]string, elementCount)
 	// deal Primitive
 	for i := 0; i < elementCount; i++ {
 		if id2Portable[i].Def.Primitive != nil {

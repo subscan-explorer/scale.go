@@ -27,6 +27,10 @@ func (b *Result) Process() {
 }
 
 func (b *Result) Encode(value interface{}) string {
+	return b.encode(value, "")
+}
+
+func (b *Result) encode(value any, original originalHex) string {
 	typed, ok := value.(map[string]interface{})
 	if !ok {
 		panic("invalid Result input")
@@ -36,10 +40,10 @@ func (b *Result) Encode(value interface{}) string {
 		panic("Result subType not illegal")
 	}
 	if data, ok := typed["Ok"]; ok {
-		return "00" + EncodeWithOpt(subType[0], data, &ScaleDecoderOption{Spec: b.Spec, Metadata: b.Metadata})
+		return "00" + original.after("00").encode(subType[0], data, &ScaleDecoderOption{Spec: b.Spec, Metadata: b.Metadata})
 	}
 	if data, ok := typed["Error"]; ok {
-		return "01" + EncodeWithOpt(subType[1], data, &ScaleDecoderOption{Spec: b.Spec, Metadata: b.Metadata})
+		return "01" + original.after("01").encode(subType[1], data, &ScaleDecoderOption{Spec: b.Spec, Metadata: b.Metadata})
 	}
 	panic("illegal Result data")
 }

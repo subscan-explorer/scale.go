@@ -22,7 +22,6 @@ func (f *FixedArray) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption
 }
 
 func (f *FixedArray) Process() {
-	var result []interface{}
 	if f.FixedLength > 0 {
 		if strings.EqualFold(f.SubType, "u8") {
 			value := f.NextBytes(f.FixedLength)
@@ -33,10 +32,7 @@ func (f *FixedArray) Process() {
 			}
 			return
 		}
-		for i := 0; i < f.FixedLength; i++ {
-			result = append(result, f.ProcessAndUpdateData(f.SubType))
-		}
-		f.Value = result
+		f.Value = f.processElements(f.SubType, f.FixedLength, true)
 	} else {
 		f.GetNextU8()
 	}
@@ -47,7 +43,10 @@ func (f *FixedArray) TypeStructString() string {
 }
 
 func (f *FixedArray) Encode(value interface{}) string {
-	var raw string
+	return f.encode(value, "")
+}
+
+func (f *FixedArray) encode(value any, original originalHex) string {
 	if valueStr, ok := value.(string); ok {
 		if valueStr == "" {
 			return ""
@@ -58,19 +57,12 @@ func (f *FixedArray) Encode(value interface{}) string {
 			return utiles.BytesToHex([]byte(valueStr))
 		}
 	}
-	values, ok := asInterfaceSlice(value)
-	if ok {
-		if len(values) != f.FixedLength {
-			panic("fixed length not match")
-		}
-		subType := f.SubType
-		for _, item := range values {
-			raw += EncodeWithOpt(subType, item, &ScaleDecoderOption{Spec: f.Spec, Metadata: f.Metadata})
-		}
+	encoder := sliceEncoder{subType: f.SubType, spec: f.Spec, metadata: f.Metadata, fixedLen: f.FixedLength, original: original}
+	if raw, ok := encoder.encode(value); ok {
 		return raw
 	}
 	if f.FixedLength == 1 {
-		return EncodeWithOpt(f.SubType, value, &ScaleDecoderOption{Spec: f.Spec, Metadata: f.Metadata})
+		return original.encode(f.SubType, value, &ScaleDecoderOption{Spec: f.Spec, Metadata: f.Metadata})
 	}
 	panic(fmt.Errorf("invalid fixed array input: expected fixed length %d with subtype %q, got value of type %T", f.FixedLength, f.SubType, value))
 }

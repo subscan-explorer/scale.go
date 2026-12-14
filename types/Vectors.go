@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/itering/scale.go/types/scaleBytes"
-	"github.com/itering/scale.go/utiles"
 )
 
 type Vec struct {
@@ -13,6 +12,26 @@ type Vec struct {
 }
 
 const maxVecLength = 512 * 1024
+
+// Use an existing typed slice or unpack a decoded []any without reflection.
+// Never coerce mixed elements or turn a nil vector into an empty slice.
+func asTypedSlice[T any](input any) ([]T, bool) {
+	if values, ok := input.([]T); ok {
+		return values, true
+	}
+	items, ok := input.([]any)
+	if !ok || items == nil {
+		return nil, ok
+	}
+	values := make([]T, len(items))
+	for i, item := range items {
+		values[i], ok = item.(T)
+		if !ok {
+			return nil, false
+		}
+	}
+	return values, true
+}
 
 func (v *Vec) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 	if v.SubType != "" && option != nil {
@@ -22,20 +41,22 @@ func (v *Vec) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 }
 
 func (v *Vec) Process() {
-	elementCount := v.ProcessAndUpdateData("Compact<u32>").(int)
-	var result []interface{}
+	v.Value = v.decodeVec(true)
+}
+
+func (s *ScaleDecoder) decodeVec(keepRaw bool) []any {
+	elementCount := s.decodeValue("Compact<u32>", keepRaw).(int)
 	if elementCount > maxVecLength {
-		panic(fmt.Sprintf("Vec length %d exceeds %d with subType %s", elementCount, maxVecLength, v.SubType))
+		panic(fmt.Sprintf("Vec length %d exceeds %d with subType %s", elementCount, maxVecLength, s.SubType))
 	}
-	subType := v.SubType
-	for i := 0; i < elementCount; i++ {
-		result = append(result, v.ProcessAndUpdateData(subType))
-	}
-	v.Value = result
+	return s.processElements(s.SubType, elementCount, keepRaw)
 }
 
 func (v *Vec) Encode(value interface{}) string {
-	var raw string
+	return v.encode(value, "")
+}
+
+func (v *Vec) encode(value any, original originalHex) string {
 	if v, ok := value.(string); ok {
 		if v == "" {
 			return Encode("Compact<u32>", 0)
@@ -45,13 +66,10 @@ func (v *Vec) Encode(value interface{}) string {
 	if value == nil {
 		return Encode("Compact<u32>", 0)
 	}
-	values, ok := asInterfaceSlice(value)
+	encoder := sliceEncoder{subType: v.SubType, spec: v.Spec, metadata: v.Metadata, prefixed: true, original: original}
+	raw, ok := encoder.encode(value)
 	if !ok {
 		panic(fmt.Errorf("invalid vec input"))
-	}
-	raw += Encode("Compact<u32>", len(values))
-	for _, item := range values {
-		raw += utiles.TrimHex(EncodeWithOpt(v.SubType, item, &ScaleDecoderOption{Spec: v.Spec, Metadata: v.Metadata}))
 	}
 	return raw
 }

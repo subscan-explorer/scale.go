@@ -233,10 +233,7 @@ func (l *LogDigest) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption)
 }
 
 func (l *LogDigest) Process() {
-	index := utiles.BytesToHex(l.NextBytes(1))
-	if utiles.U256(index) != nil {
-		l.Index = int(utiles.U256(index).Uint64())
-	}
+	l.Index = l.GetNextU8()
 	indexType := l.ValueList[l.Index]
 	if indexType == "" {
 		panic(fmt.Sprintf("LogDigest index %d not in list", l.Index))
@@ -364,13 +361,11 @@ func (d *Data) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption) {
 }
 
 func (d *Data) Process() {
-	c := utiles.BytesToHex(d.NextBytes(1))
-	if c == "" || utiles.U256(c).Uint64() == 0 {
+	d.Index = d.GetNextU8()
+	if d.Index == 0 {
 		d.Value = map[string]interface{}{"None": nil}
 		return
 	}
-
-	d.Index = int(utiles.U256(c).Uint64())
 
 	if d.Index >= 1 && d.Index <= 33 {
 		data := d.NextBytes(d.Index - 1)
@@ -443,7 +438,7 @@ func (f *OpaqueCall) Process() {
 // Encode preserves opaque hex payloads or encodes an expanded call with its
 // length prefix, allowing decoded multisig arguments to be re-encoded.
 func (f *OpaqueCall) Encode(value interface{}) string {
-	return f.encodeOpaque("Call", value)
+	return f.encodeOpaque("Call", value, "")
 }
 
 type GenericLookupSource struct {
@@ -497,10 +492,10 @@ func (w *WrapperOpaque) Process() {
 
 // Encode wraps raw opaque hex or an expanded inner value in its byte length.
 func (w *WrapperOpaque) Encode(value interface{}) string {
-	return w.encodeOpaque(w.SubType, value)
+	return w.encodeOpaque(w.SubType, value, "")
 }
 
-func (s *ScaleDecoder) encodeOpaque(subType string, value interface{}) string {
+func (s *ScaleDecoder) encodeOpaque(subType string, value interface{}, original originalHex) string {
 	var payload string
 	if raw, ok := value.(string); ok && (strings.HasPrefix(raw, "0x") || raw == "" && subType == "Call") {
 		payload = strings.TrimPrefix(raw, "0x")
@@ -508,7 +503,11 @@ func (s *ScaleDecoder) encodeOpaque(subType string, value interface{}) string {
 			panic(fmt.Errorf("encode opaque payload: %w", err))
 		}
 	} else {
-		payload = EncodeWithOpt(subType, value, &ScaleDecoderOption{Metadata: s.Metadata, Spec: s.Spec, Module: s.Module})
+		length, body := original.compact()
+		if length < 0 || length > len(body)/2 {
+			length = 0
+		}
+		payload = body[:length*2].encode(subType, value, &ScaleDecoderOption{Metadata: s.Metadata, Spec: s.Spec, Module: s.Module})
 	}
 	return Encode("Compact<u32>", len(payload)/2) + payload
 }
@@ -568,13 +567,24 @@ type BitVec struct {
 }
 
 func (b *BitVec) Process() {
-	length := b.ProcessAndUpdateData("Compact<u32>").(int)
-	u8a := b.NextBytes(int(math.Ceil(float64(length) / 8)))
-	var value []string
-	for _, v := range u8a {
-		value = append(value, fmt.Sprintf("%08b", v))
+	b.Value = b.decodeBitVec(true)
+}
+
+func (s *ScaleDecoder) decodeBitVec(keepRaw bool) string {
+	length := s.decodeValue("Compact<u32>", keepRaw).(int)
+	data := s.nextBytes(int(math.Ceil(float64(length)/8)), keepRaw)
+	var value strings.Builder
+	value.Grow(2 + len(data)*9)
+	value.WriteString("0b")
+	for i, v := range data {
+		if i > 0 {
+			value.WriteByte('_')
+		}
+		for bit := 7; bit >= 0; bit-- {
+			value.WriteByte('0' + (v >> bit & 1))
+		}
 	}
-	b.Value = "0b" + strings.Join(value, "_")
+	return value.String()
 }
 
 func (b *BitVec) TypeStructString() string {
@@ -582,16 +592,46 @@ func (b *BitVec) TypeStructString() string {
 }
 
 func (b *BitVec) Encode(value interface{}) string {
-	valueStr, ok := value.(string)
+	return encodeBitVec(value, b.RawValue)
+}
+
+func encodeBitVec(value any, original string) string {
+	text, ok := value.(string)
 	if !ok {
 		panic("invalid BitVec input")
 	}
-	valueStr = strings.TrimPrefix(valueStr, "0b")
-	values := strings.Split(valueStr, "_")
-	var u8a []byte
-	for _, v := range values {
-		b, _ := strconv.ParseUint(v, 2, 8)
-		u8a = append(u8a, byte(b))
+	text = strings.TrimPrefix(text, "0b")
+	if text == "" {
+		return "00"
 	}
-	return Encode("Compact<u32>", len(u8a)) + utiles.BytesToHex(u8a)
+
+	data := make([]byte, 0, len(text)/9+1)
+	bits := 0
+	for group := range strings.SplitSeq(text, "_") {
+		v, err := strconv.ParseUint(group, 2, 8)
+		if err != nil || len(group) > 8 || bits%8 != 0 {
+			panic("invalid BitVec input")
+		}
+		data = append(data, byte(v))
+		bits += len(group)
+	}
+	payload := utiles.BytesToHex(data)
+	if bits%8 == 0 && original != "" {
+		bits = originalBitLength(original, payload, bits)
+	}
+	return Encode("Compact<u32>", bits) + payload
+}
+
+// Decoded strings display all eight bits of the final byte, including padding.
+// Recover the bit count only when the compact prefix fits this payload and the
+// original bytes match. A changed value or invalid hint gets its own length.
+func originalBitLength(original, payload string, full int) int {
+	bits, body := originalHex(original).compact()
+	if bits <= full-8 || bits > full || len(body) < len(payload) {
+		return full
+	}
+	if !strings.EqualFold(string(body[:len(payload)]), payload) {
+		return full
+	}
+	return bits
 }

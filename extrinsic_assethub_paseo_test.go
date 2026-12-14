@@ -57,4 +57,8 @@ func TestV14ExtrinsicDecoderAssethubPaseoSignedExtensions(t *testing.T) {
 	assert.Equal(t, false, extrinsic.SignedExtensions["RestrictOrigins"])
 	assert.Contains(t, extrinsic.SignedExtensions, "ChargeAssetTxPayment")
 	assert.Equal(t, "Disabled", extrinsic.SignedExtensions["CheckMetadataHash"])
+
+	encoded, err := extrinsic.Encode(&option)
+	require.NoError(t, err)
+	require.Equal(t, utiles.TrimHex(fixture.Extrinsic), encoded)
 }

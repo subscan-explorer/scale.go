@@ -40,6 +40,10 @@ type BoxCall struct {
 }
 
 func (s *Call) Encode(value interface{}) string {
+	return s.encode(value, "")
+}
+
+func (s *Call) encode(value any, original originalHex) string {
 	if s.Metadata == nil {
 		panic("nil metadata")
 	}
@@ -75,8 +79,9 @@ func (s *Call) Encode(value interface{}) string {
 	if !ok {
 		panic(fmt.Sprintf("Not find Extrinsic Lookup %s, please check metadata info", callIndex))
 	}
+	original = original.after(callIndex)
 	for index, arg := range callModule.Call.Args {
-		raw += EncodeWithOpt(arg.Type, boxCall.Params[index].Value, &ScaleDecoderOption{Spec: s.Spec, Metadata: s.Metadata})
+		raw += original.at(len(raw)-len(callIndex)).encode(arg.Type, boxCall.Params[index].Value, &ScaleDecoderOption{Spec: s.Spec, Metadata: s.Metadata})
 	}
 	return raw
 }

@@ -1,7 +1,6 @@
 package types
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/huandu/xstrings"
@@ -36,11 +35,7 @@ func (m *MetadataV16Decoder) Process() {
 	scaleInfo := ScaleInfo{ScaleDecoder: &m.ScaleDecoder, V14: true}
 	scaleInfo.ProcessSiType(portable)
 	metadataSiType := m.RegisteredSiType
-	metadataV16ModuleCall := m.ProcessAndUpdateData("Vec<MetadataV16Module>").([]interface{})
-	bm, _ := json.Marshal(metadataV16ModuleCall)
-
-	var modulesType []MetadataModules
-	_ = json.Unmarshal(bm, &modulesType)
+	modulesType := decodeMetadataVec[MetadataModules](&m.ScaleDecoder, "Vec<MetadataV16Module>")
 	result.CallIndex = make(map[string]CallIndex)
 	result.EventIndex = make(map[string]EventIndex)
 
@@ -220,12 +215,12 @@ func (m *MetadataV16Decoder) Process() {
 
 			method.OutputsId = m.ProcessAndUpdateData("SiLookupTypeId").(int)
 			method.Outputs = metadataSiType[method.OutputsId]
-			_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &method.Docs)
+			method.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 			method.DeprecationInfo = decodeItemDeprecationInfoV16(&m.ScaleDecoder)
 			api.Methods = append(api.Methods, method)
 		}
 
-		_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &api.Docs)
+		api.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 		api.Version = m.ProcessAndUpdateData("Compact<u32>").(int)
 		api.DeprecationInfo = decodeItemDeprecationInfoV16(&m.ScaleDecoder)
 		result.Apis = append(result.Apis, api)
@@ -298,7 +293,7 @@ func (m *MetadataV16Module) Process() {
 			Name:   m.ProcessAndUpdateData("Text").(string),
 			TypeId: m.ProcessAndUpdateData("SiLookupTypeId").(int),
 		}
-		_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &associatedType.Docs)
+		associatedType.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 		result.AssociatedTypes = append(result.AssociatedTypes, associatedType)
 	}
 
@@ -317,13 +312,13 @@ func (m *MetadataV16Module) Process() {
 			})
 		}
 		viewFunction.OutputId = m.ProcessAndUpdateData("SiLookupTypeId").(int)
-		_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &viewFunction.Docs)
+		viewFunction.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 		viewFunction.DeprecationInfo = decodeItemDeprecationInfoV16(&m.ScaleDecoder)
 		result.ViewFunctions = append(result.ViewFunctions, viewFunction)
 	}
 
 	result.Index = m.ProcessAndUpdateData("U8").(int)
-	_ = utiles.UnmarshalAny(m.ProcessAndUpdateData("Vec<Text>").([]interface{}), &result.Docs)
+	result.Docs = decodeMetadataVec[string](&m.ScaleDecoder, "Vec<Text>")
 	result.DeprecationInfo = decodeItemDeprecationInfoV16(&m.ScaleDecoder)
 	m.Value = result
 }

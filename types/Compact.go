@@ -1,10 +1,8 @@
 package types
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"math/big"
 	"strings"
 
@@ -20,24 +18,23 @@ type Compact struct {
 }
 
 func (c *Compact) ProcessCompactBytes() {
-	compactByte := c.NextBytes(1)
-	var byteMod = 0
-	if len(compactByte) != 0 {
-		byteMod = int(compactByte[0]) % 4
+	c.processCompactBytes(true)
+}
+
+func (c *Compact) processCompactBytes(keepRaw bool) {
+	c.CompactLength = 1
+	if c.Data.GetRemainingLength() > 0 {
+		header := c.Data.Data[c.Data.Offset]
+		if mode := header & 3; mode == 3 {
+			c.CompactLength = 5 + int(header>>2)
+		} else {
+			c.CompactLength = 1 << mode
+		}
 	}
-	switch byteMod {
-	case 0:
-		c.CompactLength = 1
-		c.CompactBytes = compactByte
-	case 1:
-		c.CompactLength = 2
-		c.CompactBytes = append(compactByte[:], c.NextBytes(c.CompactLength - 1)[:]...)
-	case 2:
-		c.CompactLength = 4
-		c.CompactBytes = append(compactByte[:], c.NextBytes(c.CompactLength - 1)[:]...)
-	default:
-		c.CompactLength = 5 + (int(compactByte[0])-3)/4
-		c.CompactBytes = c.NextBytes(c.CompactLength - 1)
+	c.CompactBytes = c.nextBytes(c.CompactLength, keepRaw)
+	if c.CompactLength > 4 {
+		// The big-integer mode uses a separate length byte.
+		c.CompactBytes = c.CompactBytes[1:]
 	}
 }
 
@@ -51,7 +48,7 @@ func (c *Compact) Process() {
 		return
 	}
 	s := ScaleDecoder{TypeString: c.SubType, Data: scaleBytes.ScaleBytes{Data: c.compactBytesForSubType()}}
-	byteData := s.ProcessAndUpdateData(c.SubType)
+	byteData := s.decodeValue(c.SubType, false)
 	var divValue uint64 = 1
 	if c.CompactLength <= 4 {
 		divValue = 4
@@ -130,28 +127,39 @@ func (c *Compact) Encode(value interface{}) string {
 	if compactValue.IsNegative() {
 		return ""
 	}
-	compactBig := compactValue.BigInt()
-	bs := make([]byte, 4)
-	if compactBig.Cmp(big.NewInt(63)) <= 0 {
-		compactUint := compactBig.Uint64()
-		binary.LittleEndian.PutUint32(bs, uint32(compactUint<<2))
-		c.Data.Data = bs[0:1]
-	} else if compactBig.Cmp(big.NewInt(16383)) <= 0 {
-		compactUint := compactBig.Uint64()
-		binary.LittleEndian.PutUint32(bs, uint32(compactUint<<2)|1)
-		c.Data.Data = bs[0:2]
-	} else if compactBig.Cmp(big.NewInt(1073741823)) <= 0 {
-		compactUint := compactBig.Uint64()
-		binary.LittleEndian.PutUint32(bs, uint32(compactUint<<2)|2)
-		c.Data.Data = bs
+	var n *big.Int
+	if compactValue.Exponent() == 0 {
+		// In decimal v1.2 BigInt formats and reparses the integer.
+		n = compactValue.Coefficient()
 	} else {
-		numBytes := len(compactBig.Bytes())
-		if numBytes > 255 || uint8(numBytes-4) > 63 {
-			return ""
-		}
-		buf := compactBig.Bytes()
-		Reverse(buf)
-		c.Data.Data = append([]byte{uint8(numBytes-4)<<2 + 3}, buf...)
+		n = compactValue.BigInt()
+	}
+	if n.BitLen() <= 32 {
+		return c.encodeUint32(uint32(n.Uint64()))
+	}
+	size := (n.BitLen() + 7) / 8
+	if size > 67 { // six length bits, starting at four bytes
+		return ""
+	}
+	c.Data.Data = make([]byte, 1+size)
+	c.Data.Data[0] = byte(size-4)<<2 | 3
+	n.FillBytes(c.Data.Data[1:])
+	Reverse(c.Data.Data[1:])
+	return utiles.BytesToHex(c.Data.Data)
+}
+
+func (c *Compact) encodeUint32(n uint32) string {
+	switch {
+	case n < 1<<6:
+		c.Data.Data = []byte{byte(n << 2)}
+	case n < 1<<14:
+		c.Data.Data = binary.LittleEndian.AppendUint16(nil, uint16(n<<2)|1)
+	case n < 1<<30:
+		c.Data.Data = binary.LittleEndian.AppendUint32(nil, n<<2|2)
+	default:
+		c.Data.Data = make([]byte, 5)
+		c.Data.Data[0] = 3
+		binary.LittleEndian.PutUint32(c.Data.Data[1:], n)
 	}
 	return utiles.BytesToHex(c.Data.Data)
 }
@@ -172,19 +180,19 @@ func (c *CompactU32) Init(data scaleBytes.ScaleBytes, option *ScaleDecoderOption
 }
 
 func (c *CompactU32) Process() {
-	c.ProcessCompactBytes()
-	c.requireCompleteCompactBytes()
-	buf := &bytes.Buffer{}
-	var reader io.Reader
-	reader = buf
-	_, _ = buf.Write(c.CompactBytes)
-	b := make([]byte, 8)
-	_, _ = reader.Read(b)
-	c.Value = int(binary.LittleEndian.Uint64(b))
-	if c.CompactLength <= 4 {
-		c.Value = int(c.Value.(int)) / 4
-	}
+	c.process(true)
+}
 
+func (c *CompactU32) process(keepRaw bool) {
+	c.processCompactBytes(keepRaw)
+	c.requireCompleteCompactBytes()
+	var b [8]byte
+	copy(b[:], c.CompactBytes)
+	value := int(binary.LittleEndian.Uint64(b[:]))
+	if c.CompactLength <= 4 {
+		value /= 4
+	}
+	c.Value = value
 }
 
 func (c *CompactU32) TypeStructString() string {
@@ -224,22 +232,5 @@ func (c *CompactU32) Encode(value interface{}) string {
 	if i > 4294967295 {
 		return ""
 	}
-	if i <= 63 {
-		bs := make([]byte, 4)
-		binary.LittleEndian.PutUint32(bs, uint32(i<<2))
-		c.Data.Data = bs[0:1]
-	} else if i <= 16383 {
-		bs := make([]byte, 4)
-		binary.LittleEndian.PutUint32(bs, uint32(i<<2)|1)
-		c.Data.Data = bs[0:2]
-	} else if i <= 1073741823 {
-		bs := make([]byte, 4)
-		binary.LittleEndian.PutUint32(bs, uint32(i<<2)|2)
-		c.Data.Data = bs
-	} else {
-		bs := make([]byte, 4)
-		binary.LittleEndian.PutUint32(bs, uint32(i))
-		c.Data.Data = append([]byte{3}, bs...)
-	}
-	return utiles.BytesToHex(c.Data.Data)
+	return c.encodeUint32(uint32(i))
 }

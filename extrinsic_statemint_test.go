@@ -113,6 +113,79 @@ func TestStatemintV16GeneralExtrinsics(t *testing.T) {
 	})
 }
 
+func BenchmarkStatemintMetadata(b *testing.B) {
+	raw, err := os.ReadFile("testdata/statemint_2005000_v16.scale")
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		// Register against a fresh registry, as on the first metadata load.
+		b.StopTimer()
+		types.Clean()
+		b.StartTimer()
+		var m scalecodec.MetadataDecoder
+		m.Init(raw)
+		m.Spec = 2005000
+		if err := m.Process(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkStatemintExtrinsics(b *testing.B) {
+	types.Clean()
+	raw, err := os.ReadFile("testdata/statemint_2005000_v16.scale")
+	require.NoError(b, err)
+	var m scalecodec.MetadataDecoder
+	m.Init(raw)
+	m.Spec = 2005000
+	require.NoError(b, m.Process())
+	opt := types.ScaleDecoderOption{Metadata: &m.Metadata, Spec: m.Spec}
+
+	fixture, err := os.ReadFile("testdata/statemint_2005000_extrinsics.json")
+	require.NoError(b, err)
+	var batch struct {
+		General []struct{ Raw string }
+	}
+	require.NoError(b, json.Unmarshal(fixture, &batch))
+	require.Len(b, batch.General, 17)
+	var inputs [][]byte
+	var decoded []*scalecodec.GenericExtrinsic
+	for _, tx := range batch.General {
+		input := utiles.HexToBytes(tx.Raw)
+		var e scalecodec.ExtrinsicDecoder
+		e.Init(scaleBytes.ScaleBytes{Data: input}, &opt)
+		e.Process()
+		value := e.Value.(*scalecodec.GenericExtrinsic)
+		encoded, err := value.Encode(&opt)
+		require.NoError(b, err)
+		require.Equal(b, utiles.TrimHex(tx.Raw), encoded)
+		inputs = append(inputs, input)
+		decoded = append(decoded, value)
+	}
+
+	// Each iteration processes the full batch with metadata already loaded.
+	b.Run("Decode", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			for _, input := range inputs {
+				var e scalecodec.ExtrinsicDecoder
+				e.Init(scaleBytes.ScaleBytes{Data: input}, &opt)
+				e.Process()
+			}
+		}
+	})
+	b.Run("Encode", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			for _, tx := range decoded {
+				if _, err := tx.Encode(&opt); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	})
+}
+
 func TestGeneralExtrinsicVersionSelection(t *testing.T) {
 	metadata := types.MetadataStruct{
 		MetadataVersion: 16,

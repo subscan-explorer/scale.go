@@ -13,12 +13,7 @@ type FixedU8 struct {
 }
 
 func (s *FixedU8) Process() {
-	value := s.NextBytes(s.FixedLength)
-	if utiles.IsASCII(value) {
-		s.Value = string(value)
-	} else {
-		s.Value = utiles.AddHex(utiles.BytesToHex(value))
-	}
+	s.Value = bytesValue(s.NextBytes(s.FixedLength))
 }
 
 func (s *FixedU8) Encode(value interface{}) string {
