@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/itering/scale.go/source"
@@ -20,6 +21,16 @@ func newStruct(names, typeString []string) *TypeMapping {
 	return &TypeMapping{Names: names, Types: typeString}
 }
 
+// Compare declarations without expanding their children through the default
+// registry. For example, an older Option<Royalty> can look like the current
+// Option<Vec<RoyaltyInfo>> when the current Royalty aliases that vector.
+func samePortableDefinition(a, b source.TypeStruct) bool {
+	return a.Type == b.Type && a.TypeString == b.TypeString && a.BitLength == b.BitLength &&
+		slices.Equal(a.ValueList, b.ValueList) &&
+		slices.EqualFunc(a.TypeMapping, b.TypeMapping, slices.Equal[[]string])
+}
+
+// RegCustomTypes registers custom codecs and spec-specific portable types.
 func RegCustomTypes(registry map[string]source.TypeStruct) {
 	resetCodecCacheOnExit := false
 	registerCustomKey := func(key string, factory CodecFactory) {
@@ -30,18 +41,16 @@ func RegCustomTypes(registry map[string]source.TypeStruct) {
 	for key := range registry {
 		typeStruct := registry[key]
 		if typeStruct.V14 {
-			V14TypesLock.RLock()
-			_, ok := V14Types[key]
-			V14TypesLock.RUnlock()
+			V14TypesLock.Lock()
+			base, ok := V14Types[key]
 			if !ok {
-				V14TypesLock.Lock()
 				V14Types[key] = typeStruct
-				V14TypesLock.Unlock()
-			} else {
-				if typeStruct.SpecVec == 0 || EqTypeStringWithTypeStruct(key, &typeStruct) {
-					return
+			}
+			V14TypesLock.Unlock()
+			if ok {
+				if typeStruct.SpecVec == 0 || samePortableDefinition(base, typeStruct) {
+					continue
 				}
-				// history spec type
 				key = fmt.Sprintf("%s#%d-%d", key, typeStruct.SpecVec, typeStruct.SpecVec)
 			}
 		}
